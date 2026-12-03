@@ -11,9 +11,9 @@ Use Python 3.10 or newer. Install the dependencies and start the API and static
 frontend from the repository root:
 
 ```bash
-python -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
+python3 -m pip install -r requirements.txt
 uvicorn app:app --reload
 ```
 
