@@ -15,6 +15,7 @@ from nlp_tasks import (
     recognize_speech,
     segment_image,
     synthesize_speech,
+    warm_up_task_pipeline,
 )
 
 
@@ -68,6 +69,16 @@ def home() -> FileResponse:
 @app.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "inference": "local"}
+
+
+@app.post("/api/pipelines/{task_name}/warmup")
+def warm_up_pipeline(task_name: str) -> dict[str, str]:
+    try:
+        return warm_up_task_pipeline(task_name)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except InferenceError as error:
+        raise _inference_error(error) from error
 
 
 @app.post("/api/classify")

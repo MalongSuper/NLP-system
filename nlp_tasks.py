@@ -2,7 +2,6 @@ import base64
 import io
 import logging
 import tempfile
-from collections import OrderedDict
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -20,6 +19,16 @@ SEGMENTATION_MODEL = "nvidia/segformer-b0-finetuned-ade-512-512"
 OBJECT_DETECTION_MODEL = "facebook/detr-resnet-50"
 QA_MODEL = "distilbert/distilbert-base-cased-distilled-squad"
 
+PIPELINE_MODELS = {
+    "classification": ("text-classification", SENTIMENT_MODEL),
+    "generation": ("text-generation", GENERATION_MODEL),
+    "asr": ("automatic-speech-recognition", ASR_MODEL),
+    "image-classification": ("image-classification", IMAGE_CLASSIFICATION_MODEL),
+    "segmentation": ("image-segmentation", SEGMENTATION_MODEL),
+    "detection": ("object-detection", OBJECT_DETECTION_MODEL),
+    "qa": ("question-answering", QA_MODEL),
+}
+
 VOICE_DESCRIPTIONS = {
     "female-us": "A female speaker with a clear, conversational United States English accent.",
     "male-us": "A male speaker with a clear, conversational United States English accent.",
@@ -29,9 +38,8 @@ VOICE_DESCRIPTIONS = {
     "male-canada": "A male speaker with a clear, conversational Canadian English accent.",
 }
 
-_pipeline_cache: OrderedDict[tuple[str, str], Any] = OrderedDict()
+_pipeline_cache: dict[tuple[str, str], Any] = {}
 _pipeline_lock = Lock()
-_PIPELINE_CACHE_SIZE = 2
 _tts_cache: tuple[Any, Any] | None = None
 _tts_lock = Lock()
 
@@ -40,12 +48,82 @@ class InferenceError(RuntimeError):
     pass
 
 
+def load_task_pipeline(task_name: str) -> dict[str, str]:
+    if task_name == "tts":
+        _get_tts_model()
+        return {"task": task_name, "model": TTS_MODEL}
+    pipeline_info = PIPELINE_MODELS.get(task_name)
+    if pipeline_info is None:
+        raise ValueError(f"Unknown pipeline: {task_name}")
+    task, model_name = pipeline_info
+    _get_pipeline(task, model_name)
+    if task_name == "generation":
+        _get_pipeline("text2text-generation", IMPROVEMENT_MODEL)
+        model_name = f"{model_name} + {IMPROVEMENT_MODEL}"
+    return {"task": task_name, "model": model_name}
+
+
+def warm_up_task_pipeline(task_name: str) -> dict[str, str]:
+    pipeline_info = load_task_pipeline(task_name)
+    try:
+        if task_name == "classification":
+            _infer("text-classification", SENTIMENT_MODEL, ["A sample sentence for sentiment analysis."], top_k=1)
+        elif task_name == "generation":
+            _infer(
+                "text-generation",
+                GENERATION_MODEL,
+                "A sample text",
+                max_new_tokens=2,
+                do_sample=False,
+                pad_token_id=50256,
+            )
+            _infer(
+                "text2text-generation",
+                IMPROVEMENT_MODEL,
+                "Improve this sample: A clear, simple sentence.",
+                max_new_tokens=4,
+                do_sample=False,
+            )
+        elif task_name == "tts":
+            synthesize_speech("The speech pipeline is ready.", "female-us")
+        elif task_name == "asr":
+            import numpy as np
+
+            _infer(
+                "automatic-speech-recognition",
+                ASR_MODEL,
+                {"array": np.zeros(16000, dtype=np.float32), "sampling_rate": 16000},
+            )
+        elif task_name in {"image-classification", "segmentation", "detection"}:
+            from PIL import Image
+
+            sample = Image.new("RGB", (224, 224), color=(112, 142, 188))
+            if task_name == "image-classification":
+                _infer("image-classification", IMAGE_CLASSIFICATION_MODEL, sample)
+            elif task_name == "segmentation":
+                _infer("image-segmentation", SEGMENTATION_MODEL, sample)
+            else:
+                _infer("object-detection", OBJECT_DETECTION_MODEL, sample)
+        elif task_name == "qa":
+            _infer(
+                "question-answering",
+                QA_MODEL,
+                question="What color is the sample?",
+                context="The sample pipeline uses a blue object.",
+            )
+    except InferenceError:
+        raise
+    except Exception as error:
+        logger.exception("Warm-up inference failed for %s.", task_name)
+        raise InferenceError(f"Could not warm up the {task_name} pipeline.") from error
+    return {**pipeline_info, "status": "ready"}
+
+
 def _get_pipeline(task: str, model_name: str) -> Any:
     key = (task, model_name)
     with _pipeline_lock:
         cached = _pipeline_cache.get(key)
         if cached is not None:
-            _pipeline_cache.move_to_end(key)
             return cached
         try:
             from transformers import pipeline
@@ -54,11 +132,9 @@ def _get_pipeline(task: str, model_name: str) -> Any:
         except Exception as error:
             logger.exception("Could not load the %s model.", task)
             raise InferenceError(
-                f"Could not load the {task} model. Check the installed dependencies and model download."
+                f"Could not load the {task} model '{model_name}': {error}"
             ) from error
         _pipeline_cache[key] = model
-        while len(_pipeline_cache) > _PIPELINE_CACHE_SIZE:
-            _pipeline_cache.popitem(last=False)
         return model
 
 

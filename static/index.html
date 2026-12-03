@@ -8,7 +8,42 @@
     <link rel="stylesheet" href="/static/styles.css">
   </head>
   <body>
-    <div class="app-shell">
+    <section class="launch-screen" id="launch-screen">
+      <header class="launch-topbar">
+        <a class="brand" href="/" aria-label="NLP Studio home">
+          <span class="brand-mark">n<span>.</span></span>
+          <span class="brand-name">nlp<span>studio</span></span>
+        </a>
+        <span class="launch-local"><span class="local-dot"></span> LOCAL MODEL SETUP</span>
+      </header>
+      <main class="launch-main">
+        <div class="launch-intro">
+          <div class="eyebrow"><span class="eyebrow-line"></span> PIPELINE LIBRARY</div>
+          <h1>Preparing NLP Studio</h1>
+          <p>Loading all eight pipelines and running a small sample through each one. The models will stay ready in memory while the server is running.</p>
+        </div>
+        <div class="launch-progress">
+          <span id="launch-progress-label">0 of 8 ready</span>
+          <div class="launch-progress-track" role="progressbar" aria-label="Pipelines warmed up" aria-valuemin="0" aria-valuemax="8" aria-valuenow="0">
+            <span id="launch-progress-fill"></span>
+          </div>
+        </div>
+        <div class="launch-grid" id="launch-grid" aria-label="Available pipelines"></div>
+        <div class="launch-status" id="launch-status" role="status" aria-live="polite">
+          <span class="launch-spinner" aria-hidden="true"></span>
+          <div><strong id="launch-status-title">Starting model warm-up</strong><p id="launch-status-message">The first pipeline will download its weights if needed.</p></div>
+        </div>
+        <div class="launch-error" id="launch-error" role="alert" hidden></div>
+        <div class="launch-actions" id="launch-actions" hidden>
+          <button class="run-button" id="retry-pipelines" type="button">Retry failed pipelines <span class="button-arrow">↻</span></button>
+          <button class="continue-button" id="continue-with-ready" type="button">Continue with ready models</button>
+        </div>
+        <p class="launch-footnote">All model weights remain in server memory until it stops. Together, the full pipeline set can require several gigabytes of RAM.</p>
+      </main>
+      <footer class="launch-footer"><span>NLP STUDIO <span class="footer-separator">/</span> LOCAL-FIRST AI WORKSPACE</span><span>Powered by open models <span class="footer-heart">♥</span></span></footer>
+    </section>
+
+    <div class="app-shell" id="workspace" hidden>
       <aside class="sidebar">
         <a class="brand" href="/" aria-label="NLP Studio home">
           <span class="brand-mark">n<span>.</span></span>
@@ -33,7 +68,10 @@
 
       <main class="main">
         <header class="topbar">
-          <div class="breadcrumb">Workspace <span>/</span> <strong id="crumb">Text classification</strong></div>
+          <div class="topbar-left">
+            <button type="button" class="back-to-pipelines" id="back-to-pipelines">← <span>Pipelines</span></button>
+            <div class="breadcrumb">Workspace <span>/</span> <strong id="crumb">Text classification</strong></div>
+          </div>
           <div class="topbar-status"><span class="status-dot"></span> Local inference <span class="topbar-divider"></span><span class="avatar">N</span></div>
         </header>
         <section class="page-heading">

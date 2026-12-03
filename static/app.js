@@ -1,5 +1,6 @@
 const tasks = {
   classification: {
+    icon: "Aa",
     title: "Text classification",
     description: "Understand the feeling behind your words with a quick sentiment check.",
     heading: "Add your text",
@@ -8,6 +9,7 @@ const tasks = {
     model: "SENTIMENT ANALYSIS",
   },
   generation: {
+    icon: "✳",
     title: "Text generation",
     description: "Continue a thought or polish a draft with a local language model.",
     heading: "Start with an idea",
@@ -16,6 +18,7 @@ const tasks = {
     model: "GPT-2 · FLAN-T5",
   },
   tts: {
+    icon: "♫",
     title: "Text to speech",
     description: "Turn written words into natural-sounding speech with a voice style of your choice.",
     heading: "Create your audio",
@@ -24,6 +27,7 @@ const tasks = {
     model: "PARLER-TTS",
   },
   asr: {
+    icon: "◖",
     title: "Speech to text",
     description: "Upload a recording and let the model transcribe the spoken words.",
     heading: "Add an audio file",
@@ -32,6 +36,7 @@ const tasks = {
     model: "WAV2VEC2 · ENGLISH",
   },
   "image-classification": {
+    icon: "▧",
     title: "Image classification",
     description: "Discover what is in your image with ranked visual predictions.",
     heading: "Choose an image",
@@ -40,6 +45,7 @@ const tasks = {
     model: "VISION TRANSFORMER",
   },
   segmentation: {
+    icon: "▦",
     title: "Image segmentation",
     description: "Separate an image into meaningful regions and see the model's pixel-level view.",
     heading: "Choose an image",
@@ -48,6 +54,7 @@ const tasks = {
     model: "SEGFORMER · ADE20K",
   },
   detection: {
+    icon: "⊞",
     title: "Object detection",
     description: "Find objects in an image and locate them with bounding boxes.",
     heading: "Choose an image",
@@ -56,6 +63,7 @@ const tasks = {
     model: "DETR · COCO",
   },
   qa: {
+    icon: "?",
     title: "Question answering",
     description: "Ask a question and get an answer grounded in the context you provide.",
     heading: "Give the model some context",
@@ -71,9 +79,21 @@ const errorMessage = document.querySelector("#error-message");
 const runButton = document.querySelector("#run-button");
 const buttonLabel = document.querySelector("#button-label");
 const resultState = document.querySelector("#result-state");
+const launchScreen = document.querySelector("#launch-screen");
+const launchGrid = document.querySelector("#launch-grid");
+const launchStatus = document.querySelector("#launch-status");
+const launchError = document.querySelector("#launch-error");
+const launchActions = document.querySelector("#launch-actions");
+const retryPipelinesButton = document.querySelector("#retry-pipelines");
+const continueButton = document.querySelector("#continue-with-ready");
+const workspace = document.querySelector("#workspace");
+const pipelineOrder = Object.keys(tasks);
+const pipelineStates = Object.fromEntries(pipelineOrder.map((task) => [task, "waiting"]));
+const pipelineErrors = {};
 let activeTask = "classification";
 let selectedFile = null;
 let previewUrl = null;
+let warmupRunning = false;
 
 function field(label, name, placeholder, options = {}) {
   const type = options.textarea ? "textarea" : "input";
@@ -158,6 +178,133 @@ function chooseTask(task) {
   setReady();
   renderForm(task);
   showEmpty();
+}
+
+function renderLaunchMenu() {
+  launchGrid.innerHTML = Object.entries(tasks).map(([id, task]) => `
+    <article class="launch-card waiting" data-pipeline="${id}" aria-label="${escapeHtml(task.title)} pipeline status">
+      <span class="launch-card-top"><span class="launch-card-icon">${escapeHtml(task.icon)}</span><span class="launch-card-type">HUGGING FACE</span></span>
+      <h2>${escapeHtml(task.title)}</h2>
+      <p>${escapeHtml(task.description)}</p>
+      <span class="launch-card-bottom"><span class="launch-card-model">${escapeHtml(task.model)}</span><span class="launch-card-action">WAITING</span></span>
+    </article>`).join("");
+  updatePipelineProgress();
+}
+
+function updatePipelineState(task, state) {
+  pipelineStates[task] = state;
+  const card = launchGrid.querySelector(`[data-pipeline="${task}"]`);
+  const action = card.querySelector(".launch-card-action");
+  card.classList.remove("waiting", "loading", "ready", "failed");
+  card.classList.add(state);
+  action.textContent = { waiting: "WAITING", loading: "LOADING…", ready: "READY", failed: "FAILED" }[state];
+  updatePipelineProgress();
+}
+
+function updatePipelineProgress() {
+  const readyCount = pipelineOrder.filter((task) => pipelineStates[task] === "ready").length;
+  document.querySelector("#launch-progress-label").textContent = `${readyCount} of ${pipelineOrder.length} ready`;
+  const progress = document.querySelector(".launch-progress-track");
+  progress.setAttribute("aria-valuenow", String(readyCount));
+  document.querySelector("#launch-progress-fill").style.width = `${(readyCount / pipelineOrder.length) * 100}%`;
+}
+
+async function warmPipeline(task, index, total) {
+  updatePipelineState(task, "loading");
+  launchStatus.hidden = false;
+  launchStatus.className = "launch-status";
+  document.querySelector("#launch-status-title").textContent = `Loading ${tasks[task].title} · ${index + 1} of ${total}`;
+  document.querySelector("#launch-status-message").textContent =
+    task === "generation"
+      ? "Loading both continuation and improvement models. The first load may download weights; keep this page open."
+      : "Preparing the model. The first load may download weights; keep this page open.";
+  try {
+    const response = await fetch(`/api/pipelines/${encodeURIComponent(task)}/warmup`, { method: "POST" });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.detail || `Pipeline warm-up failed (${response.status}).`);
+    updatePipelineState(task, "ready");
+    delete pipelineErrors[task];
+  } catch (error) {
+    updatePipelineState(task, "failed");
+    pipelineErrors[task] = error.message || "Please try again.";
+  }
+}
+
+async function warmPipelines(pipelines) {
+  if (warmupRunning) return;
+  warmupRunning = true;
+  launchError.hidden = true;
+  launchActions.hidden = true;
+  retryPipelinesButton.hidden = true;
+  continueButton.hidden = true;
+  const total = pipelineOrder.length;
+  for (const task of pipelines) {
+    await warmPipeline(task, pipelineOrder.indexOf(task), total);
+  }
+  warmupRunning = false;
+
+  const failed = pipelineOrder.filter((task) => pipelineStates[task] === "failed");
+  if (failed.length) {
+    const readyCount = pipelineOrder.length - failed.length;
+    launchStatus.hidden = false;
+    launchStatus.className = "launch-status";
+    document.querySelector("#launch-status-title").textContent = `${readyCount} of ${pipelineOrder.length} pipelines ready`;
+    document.querySelector("#launch-status-message").textContent = "A few models need attention before you continue.";
+    launchError.textContent = failed
+      .map((task) => `${tasks[task].title}: ${pipelineErrors[task]}`)
+      .join(" ");
+    launchError.hidden = false;
+    retryPipelinesButton.hidden = false;
+    continueButton.hidden = false;
+    continueButton.disabled = readyCount === 0;
+    continueButton.textContent = "Continue with ready models";
+    launchActions.hidden = false;
+    return;
+  }
+
+  launchStatus.hidden = false;
+  launchStatus.className = "launch-status complete";
+  document.querySelector("#launch-status-title").textContent = "All pipelines are ready";
+  document.querySelector("#launch-status-message").textContent = "Opening the workspace…";
+  window.setTimeout(() => enterWorkspace(), 900);
+}
+
+function enterWorkspace() {
+  launchScreen.hidden = true;
+  workspace.hidden = false;
+  const firstReady = pipelineOrder.find((task) => pipelineStates[task] === "ready") || "classification";
+  chooseTask(firstReady);
+}
+
+function showPipelineMenu() {
+  workspace.hidden = true;
+  launchScreen.hidden = false;
+  launchActions.hidden = false;
+  launchStatus.hidden = false;
+  const failed = pipelineOrder.filter((task) => pipelineStates[task] === "failed");
+  if (failed.length) {
+    const readyCount = pipelineOrder.length - failed.length;
+    launchStatus.className = "launch-status";
+    document.querySelector("#launch-status-title").textContent = `${readyCount} of ${pipelineOrder.length} pipelines ready`;
+    document.querySelector("#launch-status-message").textContent = "Some pipelines did not warm up successfully.";
+    launchError.textContent = failed
+      .map((task) => `${tasks[task].title}: ${pipelineErrors[task]}`)
+      .join(" ");
+    launchError.hidden = false;
+    retryPipelinesButton.hidden = false;
+    continueButton.disabled = readyCount === 0;
+    continueButton.textContent = "Continue with ready models";
+    return;
+  }
+  launchError.hidden = true;
+  retryPipelinesButton.hidden = true;
+  continueButton.hidden = false;
+  continueButton.disabled = false;
+  continueButton.textContent = "Open workspace";
+  launchStatus.className = "launch-status complete";
+  document.querySelector("#launch-status-title").textContent = "All pipelines are ready";
+  document.querySelector("#launch-status-message").textContent = "All warmed models remain available in server memory.";
+  launchError.hidden = true;
 }
 
 function showEmpty() {
@@ -350,5 +497,12 @@ formHost.addEventListener("submit", async (event) => {
 document.querySelectorAll(".nav-item").forEach((button) => {
   button.addEventListener("click", () => chooseTask(button.dataset.task));
 });
+document.querySelector("#back-to-pipelines").addEventListener("click", showPipelineMenu);
+retryPipelinesButton.addEventListener("click", () => {
+  const failed = pipelineOrder.filter((task) => pipelineStates[task] === "failed");
+  warmPipelines(failed);
+});
+continueButton.addEventListener("click", enterWorkspace);
 
-chooseTask(activeTask);
+renderLaunchMenu();
+warmPipelines(pipelineOrder);
